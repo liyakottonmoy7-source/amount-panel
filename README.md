@@ -1,117 +1,107 @@
-# amount-panel
+# Amount Panel
 
-Amount-success tracker for the recharge worker.
-The worker calls **one** endpoint whenever a recharge amount succeeds; this panel logs it, shows
-history + totals, and has a calculator. Zero dependencies — pure Node, no `npm install` needed.
+Recharge **amount-success tracker**. The worker fires one plain **GET** when an amount succeeds, the panel
+logs it (server timestamp), sums it up, and gives you a calculator next to the total.
+
+Built as a **Google AI Studio app** (React + Vite, client-side only) — no backend server needed, because the
+storage lives in ThingSpeak (free), which accepts a GET write and exposes CORS-open JSON reads.
 
 ```
-GET /api/add?amount=1800&worker=1&cid=abc123
+worker  --GET-->  api.thingspeak.com/update?api_key=<WRITE_KEY>&field1=1800&field2=1
+panel   --GET-->  api.thingspeak.com/channels/<CHANNEL_ID>/feeds.json?results=800
 ```
 
 ---
 
 ## Features
 
-- **Live panel** — total amount, entry count, today's total, this month's total
-- **History** — every amount with date/time (local), source worker / customer id
-- **Clear history** — admin only (with confirm)
-- **Two passwords** — `admin` and `moderator`
-  - admin: can change the moderator password, can clear history
-  - moderator: read-only view of the panel
-- **Calculator** — sits next to the total, `Σ total` button drops the current total into the display,
-  then `+ − × ÷ %` shortcuts
-- **Auto refresh** every 15s, plus a manual ↻
-- **CORS open** on `/api/add` so any client (node, browser, curl) can call it
+- Total amount / entries / **today** / **this month**
+- History table — amount + date/time + source worker (newest first), 20 s auto refresh
+- **Calculator** — `Σ total` drops the current total into the display, then `+ − × ÷ %` shortcuts
+  (`00`, `.`, `⌫`, `C`, `=`)
+- **Two passwords** — `admin` (clear history + change moderator password + change own password) and
+  `moderator` (read only)
+- History clear (admin, with confirm)
+- Setup card inside the panel: Channel ID / keys, "Test add 10", and the ready-made worker URL
 
 ---
 
-## Deploy
+## 1. Import into AI Studio
 
-### Option 1 — Replit (fastest)
+Repo: **https://github.com/liyakottonmoy7-source/amount-panel**
 
-1. Replit → **Create App → Import from GitHub** → pick this repo
-2. Run. That's it (`node server.js`, `.replit` already sets it up)
-3. Copy the public URL, e.g. `https://amount-panel.username.replit.app`
+AI Studio → **Build** → *Import from GitHub* → paste the URL above (public, no auth needed).
+Layout is the standard AI Studio shape, so it imports as a normal app:
 
-> Replit keeps the `data/` folder between restarts, so history survives.
+```
+index.html  index.tsx  App.tsx  index.css  metadata.json
+package.json  tsconfig.json  vite.config.ts
+```
 
-### Option 2 — Render / Fly / any VPS
+## 2. Create the storage (ThingSpeak, free, ~2 min)
 
-- Build: none · Start: `node server.js` · Port: `PORT` env
-- Attach a persistent disk (or set `DATA_FILE=/mnt/disk/data.json`) if you want the history to survive
-  redeploys.
+1. <https://thingspeak.com> → sign up / log in
+2. **Channels → My Channels → New Channel**
+   - Field 1: `amount`
+   - Field 2: `worker`
+   - Field 3: `cid`
+   - Visibility: *public* (simplest — then no read key is needed)
+3. Open the channel → **API Keys** tab, copy:
+   - **Channel ID**
+   - **Write API Key**
+   - **User API Key** (only needed for *clear history*)
+4. Panel → **ThingSpeak setup** card → paste them → **Save** → **Test add 10**
 
-### Option 3 — local
+## 3. Hook the worker (one line, later)
+
+The panel shows the exact URL. It is:
+
+```
+https://api.thingspeak.com/update?api_key=<WRITE_KEY>&field1=<amount>&field2=<worker>&field3=<cid>
+```
+
+Fire-and-forget in the worker's SUCCESS branch:
+
+```js
+function reportAmountApi(amount, cid) {
+  try {
+    fetch('https://api.thingspeak.com/update?api_key=XXXX&field1=' + amount +
+          '&field2=1&field3=' + encodeURIComponent(cid || '')).catch(() => {});
+  } catch (e) {}
+}
+```
+
+---
+
+## Default passwords
+
+| role | password |
+|---|---|
+| admin | `admin@2026` |
+| moderator | `mod@2026` |
+
+Admin → *Passwords (admin)* card → change both. Hashes (SHA-256) live in the browser's `localStorage`.
+**This is UI-level auth**: a static app cannot keep real secrets, so use it to stop casual eyes, not a
+determined attacker. For real multi-device auth use `server-node/` below.
+
+## Limits / gotchas
+
+- ThingSpeak **free** channel: one accepted update per **15 s** (the API answers `0` and drops the write
+  if you go faster). One report per successful recharge is far below that.
+- The panel reads the newest 800 feeds; older entries stay on the server but are not counted on screen.
+  Free accounts keep ~8,000 entries per channel.
+- ThingSpeak keeps the timestamps, so the panel never trusts the phone's clock.
+
+---
+
+## Alternative: `server-node/` (own backend)
+
+`server-node/` holds the same panel as a zero-dependency Node server (`GET /api/add?amount=…`, file
+storage, bearer-token login, real multi-user auth). Tested 26/26 locally.
 
 ```bash
-node server.js         # http://localhost:3000
+cd server-node
+node server.js        # http://localhost:3000
 ```
 
----
-
-## Environment variables
-
-| var | default | meaning |
-|---|---|---|
-| `PORT` | `3000` | http port |
-| `ADMIN_PASS` | `admin@2026` | initial admin password (only used on first run / until changed) |
-| `MOD_PASS` | `mod@2026` | initial moderator password (only used on first run / until changed) |
-| `ADD_KEY` | *(empty)* | if set, `/api/add` requires `&key=<ADD_KEY>` |
-| `DATA_FILE` | `./data/data.json` | where entries + password hashes are stored |
-
-**Change both passwords right after the first deploy** — either through the panel (admin can change the
-moderator password) or with the env vars before the first start.
-
-Passwords are stored as `salt:sha256(salt|password)` in `data/data.json`; the plaintext is never written.
-
----
-
-## API
-
-### Add an amount (the worker's call)
-
-```
-GET /api/add?amount=1800[&worker=1][&cid=<customer id>][&key=<ADD_KEY>]
-```
-
-`200 OK`
-
-```json
-{ "ok": true, "entry": { "id": "a1b2c3", "amount": 1800, "at": "2026-12-01T23:21:00.000Z", "worker": "1" },
-  "total": 1800, "today": 1800, "count": 1 }
-```
-
-Errors: `400` bad/missing amount, `401` bad `key`.
-
-### Panel endpoints (session token in `Authorization: Bearer …`)
-
-| method | path | who | what |
-|---|---|---|---|
-| POST | `/api/login` | anyone | `{password}` → `{role, token}` |
-| GET | `/api/entries?limit=500` | any session | `{totals, entries}` (newest first) |
-| POST | `/api/clear` | admin | wipes history |
-| POST | `/api/password` | admin | `{role:"mod", newPassword:"…"}` |
-| POST | `/api/password` | admin | `{role:"admin", currentPassword:"…", newPassword:"…"}` |
-| GET | `/api/health` | anyone | `{ok, total, count, memoryOnly}` |
-
----
-
-## Local smoke test
-
-```bash
-node server.js &
-curl "http://localhost:3000/api/add?amount=1800&worker=1"
-curl "http://localhost:3000/api/add?amount=1300&worker=1"
-curl -X POST http://localhost:3000/api/login -d '{"password":"admin@2026"}'   # -> token
-curl -H "Authorization: Bearer <token>" http://localhost:3000/api/entries
-```
-
----
-
-## Notes / limits
-
-- Amount must be `> 0` (max 100,000,000). Decimals are kept to 2 places.
-- History keeps the newest 20,000 entries.
-- If the host has no writable disk the server logs `memory only` and the panel shows a warning —
-  history then resets on restart. Use a persistent disk for production.
-- `/api/add` is intentionally unauthenticated unless you set `ADD_KEY`.
+Deploy it on Replit / Render / any VPS if you want a real backend instead of ThingSpeak.

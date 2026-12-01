@@ -1,0 +1,5 @@
+{
+  "name": "Amount Panel",
+  "description": "Recharge amount-success tracker: a plain GET from the worker logs the amount, the panel shows history, totals, admin/moderator login and a calculator.",
+  "requestFramePermissions": []
+}
