@@ -1,75 +1,98 @@
 # Amount Panel
 
-Recharge **amount-success tracker**. The worker fires one plain **GET** when an amount succeeds, the panel
-logs it (server timestamp), sums it up, and gives you a calculator next to the total.
+Recharge **amount-success tracker**. The worker fires one plain **GET** when an amount succeeds; the panel logs it,
+sums it up, and gives you a calculator next to the total.
 
-Built as a **Google AI Studio app** (React + Vite, client-side only) — no backend server needed, because the
-storage lives in ThingSpeak (free), which accepts a GET write and exposes CORS-open JSON reads.
+Everything is a **single GET request** — no SDK, no POST, no websocket, no npm backend:
 
 ```
-worker  --GET-->  api.thingspeak.com/update?api_key=<WRITE_KEY>&field1=1800&field2=1
-panel   --GET-->  api.thingspeak.com/channels/<CHANNEL_ID>/feeds.json?results=800
+worker  --GET-->  <BASE>?action=add&amount=1800&worker=1&cid=abc
+panel   --GET-->  <BASE>?action=list&limit=800
+admin   --GET-->  <BASE>?action=clear&key=SECRET
+health  --GET-->  <BASE>?action=ping
 ```
+
+`<BASE>` is any URL that answers that contract. The repo ships one: `gas/Code.gs` — a Google Apps Script web app
+backed by a Google Sheet (free, no server, no card).
 
 ---
 
 ## Features
 
 - Total amount / entries / **today** / **this month**
-- History table — amount + date/time + source worker (newest first), 20 s auto refresh
-- **Calculator** — `Σ total` drops the current total into the display, then `+ − × ÷ %` shortcuts
-  (`00`, `.`, `⌫`, `C`, `=`)
-- **Two passwords** — `admin` (clear history + change moderator password + change own password) and
-  `moderator` (read only)
-- History clear (admin, with confirm)
-- Setup card inside the panel: Channel ID / keys, "Test add 10", and the ready-made worker URL
+- History table — amount + date/time + source worker, newest first, 20 s auto refresh
+- **Calculator** — `Σ total` drops the current total into the display, then `+ − × ÷ %` shortcuts (`00`, `.`, `⌫`, `C`, `=`)
+- **Two passwords** — `admin` (clear history, change moderator password, change own password) and `moderator` (read only)
+- Endpoint setup card inside the panel: base URL + optional key, **Test add 10**, and the exact worker GET line
+- Tolerant reader: accepts `{entries:[]}`, `{feeds:[]}`, `{items:[]}` or a bare array, and maps
+  `amount|field1|value`, `worker|field2`, `cid|field3`, `at|created_at|time|date`
 
 ---
 
-## 1. Import into AI Studio
+## 1. Backend: 2 minutes (Google Sheet + Apps Script)
 
-Repo: **https://github.com/liyakottonmoy7-source/amount-panel**
+1. <https://sheet.new> → new spreadsheet → name it `amount-panel`
+2. **Extensions → Apps Script** → delete the sample → paste **`gas/Code.gs`** → **Save**
+3. Optional: set `KEY` (and `ADMIN_KEY` for clear) at the top of that file
+4. **Deploy → New deployment → Web app**
+   - Execute as: **Me**
+   - Who has access: **Anyone**
+   - → **Deploy** → copy the URL ending in `/exec`
+5. Test it in a browser: `<BASE>?action=ping` → `{"ok":true,"entries":0,...}`
 
-AI Studio → **Build** → *Import from GitHub* → paste the URL above (public, no auth needed).
-Layout is the standard AI Studio shape, so it imports as a normal app:
+Rows land in the `entries` tab (time, amount, worker, cid). To start fresh: `<BASE>?action=clear&key=...`
+or delete the rows in the Sheet.
+
+### Why GET only
+
+Apps Script cannot answer a CORS preflight, so `POST`/JSON from the browser fails; a plain `GET` with query params
+always works. Keep the contract GET-only.
+
+### Rate limits
+
+Apps Script quotas (free Gmail): ~20k URL fetches/day, ~90 min script runtime/day. One GET per successful recharge is
+nothing. Avoid `?action=list` in a tight loop — the panel polls every 20 s, which is ~4.3k/day if left open 24 h; raise
+`REFRESH_MS` in `App.tsx` if that matters.
+
+---
+
+## 2. Import the panel
+
+Repo: **https://github.com/liyakottonmoy7-source/amount-panel** (public, and a GitHub *template*)
+
+- **AI Studio**: *Import from GitHub* only accepts repos your connected account can access →
+  **Use this template → Create a new repository**, then import `https://github.com/<your-user>/amount-panel`
+- or plain static hosting: build command `npm run build`, output dir `dist`
+
+Layout (AI Studio shape):
 
 ```
-index.html  index.tsx  App.tsx  index.css  metadata.json
-package.json  tsconfig.json  vite.config.ts
+index.html  index.tsx  App.tsx  index.css
+metadata.json  package.json  tsconfig.json  vite.config.ts
+gas/Code.gs            <- the GET backend
+server-node/           <- older self-hosted variant (own API paths, not wired to this build)
 ```
 
-## 2. Create the storage (ThingSpeak, free, ~2 min)
+## 3. Hook the worker (one line)
 
-1. <https://thingspeak.com> → sign up / log in
-2. **Channels → My Channels → New Channel**
-   - Field 1: `amount`
-   - Field 2: `worker`
-   - Field 3: `cid`
-   - Visibility: *public* (simplest — then no read key is needed)
-3. Open the channel → **API Keys** tab, copy:
-   - **Channel ID**
-   - **Write API Key**
-   - **User API Key** (only needed for *clear history*)
-4. Panel → **ThingSpeak setup** card → paste them → **Save** → **Test add 10**
-
-## 3. Hook the worker (one line, later)
-
-The panel shows the exact URL. It is:
+Panel → **GET endpoint setup** → base URL paste → **Save** → **Test add 10**. The card then shows exactly:
 
 ```
-https://api.thingspeak.com/update?api_key=<WRITE_KEY>&field1=<amount>&field2=<worker>&field3=<cid>
+<BASE>?action=add&amount=1800&worker=1&key=SECRET
 ```
 
-Fire-and-forget in the worker's SUCCESS branch:
+In the worker's SUCCESS branch:
 
 ```js
 function reportAmountApi(amount, cid) {
   try {
-    fetch('https://api.thingspeak.com/update?api_key=XXXX&field1=' + amount +
-          '&field2=1&field3=' + encodeURIComponent(cid || '')).catch(() => {});
+    fetch('https://script.google.com/macros/s/XXXX/exec?action=add&amount=' + amount +
+          '&worker=1&cid=' + encodeURIComponent(cid || '')).catch(() => {});
   } catch (e) {}
 }
 ```
+
+Fire-and-forget: `.catch(() => {})` so a panel outage can never break the recharge loop.
 
 ---
 
@@ -81,27 +104,5 @@ function reportAmountApi(amount, cid) {
 | moderator | `mod@2026` |
 
 Admin → *Passwords (admin)* card → change both. Hashes (SHA-256) live in the browser's `localStorage`.
-**This is UI-level auth**: a static app cannot keep real secrets, so use it to stop casual eyes, not a
-determined attacker. For real multi-device auth use `server-node/` below.
-
-## Limits / gotchas
-
-- ThingSpeak **free** channel: one accepted update per **15 s** (the API answers `0` and drops the write
-  if you go faster). One report per successful recharge is far below that.
-- The panel reads the newest 800 feeds; older entries stay on the server but are not counted on screen.
-  Free accounts keep ~8,000 entries per channel.
-- ThingSpeak keeps the timestamps, so the panel never trusts the phone's clock.
-
----
-
-## Alternative: `server-node/` (own backend)
-
-`server-node/` holds the same panel as a zero-dependency Node server (`GET /api/add?amount=…`, file
-storage, bearer-token login, real multi-user auth). Tested 26/26 locally.
-
-```bash
-cd server-node
-node server.js        # http://localhost:3000
-```
-
-Deploy it on Replit / Render / any VPS if you want a real backend instead of ThingSpeak.
+**This is UI-level auth** — a static app cannot keep secrets. The real gate is the `KEY` in the Apps Script endpoint,
+which the worker and the panel both send.
