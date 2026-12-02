@@ -14,6 +14,8 @@ type Entry = {id: number; amount: number; worker: string; cid: string; at: strin
 type Cfg = {base: string; key: string};
 type Role = 'admin' | 'mod';
 type Auth = {adminHash: string; modHash: string};
+type ReqStatus = 'pending' | 'approved' | 'rejected';
+type Req = {id: number; at: string; pct: number; amount: number; status: ReqStatus};
 
 const CFG_KEY = 'amount_panel_cfg_v1';
 const AUTH_KEY = 'amount_panel_auth_v1';
@@ -113,6 +115,33 @@ function clearUrl(cfg: Cfg): string {
   return apiUrl(cfg, 'clear');
 }
 
+function reqListUrl(cfg: Cfg): string {
+  return apiUrl(cfg, 'requests', {limit: 50});
+}
+
+function reqAddUrl(cfg: Cfg, pct: number): string {
+  return apiUrl(cfg, 'request', {pct});
+}
+
+function reqActUrl(cfg: Cfg, action: 'approve' | 'reject', id: number): string {
+  return apiUrl(cfg, action, {id});
+}
+
+function normalizeReqs(raw: unknown): Req[] {
+  const j = (raw || {}) as Record<string, any>;
+  const arr: any[] = Array.isArray(j) ? (j as any[]) : j.entries || j.items || j.data || [];
+  return (arr as any[])
+    .map((f: any, i: number) => ({
+      id: Number(f.id ?? i),
+      at: String(f.at ?? f.time ?? ''),
+      pct: Number(f.pct ?? 0),
+      amount: Number(f.amount ?? 0),
+      status: (String(f.status ?? 'pending').toLowerCase() as ReqStatus) || 'pending',
+    }))
+    .filter((r: Req) => isFinite(r.amount) && r.id >= 0)
+    .sort((a: Req, b: Req) => b.id - a.id);
+}
+
 function normalize(raw: unknown): Entry[] {
   const j = (raw || {}) as Record<string, any>;
   const arr: any[] = Array.isArray(j) ? (j as any[]) : j.entries || j.feeds || j.items || j.data || [];
@@ -136,6 +165,7 @@ export default function App() {
   const [err, setErr] = useState('');
   const [status, setStatus] = useState('');
   const [resetOpen, setResetOpen] = useState(false);
+  const [reqs, setReqs] = useState<Req[]>([]);
   const configured = cfg.base.trim().length > 0;
 
   const load = useCallback(async () => {
@@ -143,11 +173,22 @@ export default function App() {
     setLoading(true);
     setErr('');
     try {
-      const r = await fetch(listUrl(cfg), {cache: 'no-store'});
+      const [r, rq] = await Promise.all([
+        fetch(listUrl(cfg), {cache: 'no-store'}),
+        fetch(reqListUrl(cfg), {cache: 'no-store'}).catch(() => null),
+      ]);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = (await r.json()) as Record<string, any>;
       if (j && j.ok === false) throw new Error(String(j.error || 'server error'));
       setEntries(normalize(j));
+      if (rq && rq.ok) {
+        try {
+          const jr = (await rq.json()) as Record<string, any>;
+          setReqs(jr && jr.ok === false ? [] : normalizeReqs(jr));
+        } catch {
+          setReqs([]);
+        }
+      }
       setStatus('updated ' + new Date().toLocaleTimeString());
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'load failed');
@@ -176,6 +217,24 @@ export default function App() {
   };
 
   const totals = useMemo(() => computeTotals(entries), [entries]);
+
+  const requestPayout = async (pct: number) => {
+    const r = await fetch(reqAddUrl(cfg, pct), {cache: 'no-store'});
+    const j = (await r.json()) as Record<string, any>;
+    if (!j || j.ok === false) throw new Error(String((j && j.error) || 'request failed'));
+    await load();
+  };
+
+  const actOnReq = async (action: 'approve' | 'reject', id: number) => {
+    try {
+      const r = await fetch(reqActUrl(cfg, action, id), {cache: 'no-store'});
+      const j = (await r.json()) as Record<string, any>;
+      if (!j || j.ok === false) throw new Error(String((j && j.error) || action + ' failed'));
+      await load();
+    } catch (err) {
+      setErr(err instanceof Error ? err.message : action + ' failed');
+    }
+  };
 
   const logout = () => {
     try {
@@ -264,6 +323,12 @@ export default function App() {
       </div>
 
       <Calculator total={totals.total} />
+
+      {role === 'mod' && (
+        <PayoutCard cfg={cfg} total={totals.total} reqs={reqs} onSubmit={requestPayout} />
+      )}
+
+      {role === 'admin' && <Approvals reqs={reqs} onAct={actOnReq} />}
 
       <div className="card">
         <h2>
@@ -392,6 +457,7 @@ function Calculator({total}: {total: number}) {
   const [op, setOp] = useState<string | null>(null);
   const [fresh, setFresh] = useState(true);
   const [sub, setSub] = useState('');
+  const [open, setOpen] = useState(true);
 
   const cur = () => {
     const n = Number(disp);
@@ -506,7 +572,12 @@ function Calculator({total}: {total: number}) {
         <span className="muted" style={{textTransform: 'none', letterSpacing: 0}}>
           Σ total shortcut
         </span>
+        <button className="ghost tiny" onClick={() => setOpen(o => !o)}>
+          {open ? 'hide' : 'show'}
+        </button>
       </h2>
+      {open && (
+        <>
       <div className="calc-disp">{fmt(Number(disp) || 0)}</div>
       <div className="calc-sub">{sub}</div>
       <div className="keys">
@@ -521,6 +592,148 @@ function Calculator({total}: {total: number}) {
           </button>
         ))}
       </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PayoutCard({
+  cfg,
+  total,
+  reqs,
+  onSubmit,
+}: {
+  cfg: Cfg;
+  total: number;
+  reqs: Req[];
+  onSubmit: (pct: number) => Promise<void>;
+}) {
+  const [pct, setPct] = useState('10');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  const cut = Math.round((total * p) / 100);
+  const result = Math.max(0, total - cut);
+
+  const send = async () => {
+    if (!cfg.base.trim()) {
+      setMsg('endpoint set kora nei (admin ke bolbo)');
+      return;
+    }
+    setBusy(true);
+    setMsg('');
+    try {
+      await onSubmit(p);
+      setMsg('request pathano holo — admin approve korle approved dekhabe');
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'request failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mine = reqs.slice(0, 12);
+
+  return (
+    <div className="card">
+      <h2>
+        <span>Payout</span>
+        <span className="muted" style={{textTransform: 'none', letterSpacing: 0}}>
+          percent minus on total
+        </span>
+      </h2>
+      <div className="row tight between">
+        <span className="muted">Total balance</span>
+        <b>{fmt(total)}</b>
+      </div>
+      <div className="row tight">
+        <span className="muted" style={{minWidth: 72}}>
+          Percent
+        </span>
+        <input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          max={100}
+          value={pct}
+          onChange={e => setPct(e.target.value)}
+          style={{flex: 1, textAlign: 'right'}}
+        />
+        <span className="muted">%</span>
+      </div>
+      <div className="row tight between">
+        <span className="muted">Cut ({p}%)</span>
+        <span className="muted">− {fmt(cut)}</span>
+      </div>
+      <div className="card-inner">
+        <div className="muted">Result (total − {p}%)</div>
+        <div className="big">{fmt(result)}</div>
+      </div>
+      <button onClick={send} disabled={busy || total <= 0} style={{width: '100%', marginTop: 10}}>
+        {busy ? 'sending…' : 'Request payout'}
+      </button>
+      <div className="err">{msg}</div>
+
+      <div className="sub-h">My requests</div>
+      {mine.length === 0 && <div className="muted">no request yet</div>}
+      {mine.map(r => (
+        <div className="reqrow" key={r.id}>
+          <div>
+            <b>{fmt(r.amount)}</b>{' '}
+            <span className="muted">({r.pct}% cut)</span>
+          </div>
+          <span className={'pill ' + r.status}>
+            {r.status === 'pending' ? 'pending' : r.status === 'approved' ? 'approved' : 'rejected'}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Approvals({reqs, onAct}: {reqs: Req[]; onAct: (a: 'approve' | 'reject', id: number) => void}) {
+  const pend = reqs.filter(r => r.status === 'pending');
+  const done = reqs.filter(r => r.status !== 'pending').slice(0, 5);
+  return (
+    <div className="card">
+      <h2>
+        <span>Approvals</span>
+        <span className="muted" style={{textTransform: 'none', letterSpacing: 0}}>
+          {pend.length} pending
+        </span>
+      </h2>
+      {pend.length === 0 && <div className="muted">nothing pending</div>}
+      {pend.map(r => (
+        <div className="reqrow" key={r.id}>
+          <div>
+            <b>{fmt(r.amount)}</b> <span className="muted">({r.pct}% cut)</span>
+            <div className="muted tiny-txt">{r.at ? new Date(r.at).toLocaleString() : ''}</div>
+          </div>
+          <div className="row tight" style={{gap: 6}}>
+            <button className="ok" onClick={() => onAct('approve', r.id)}>
+              approve
+            </button>
+            <button className="ghost danger" onClick={() => onAct('reject', r.id)}>
+              reject
+            </button>
+          </div>
+        </div>
+      ))}
+      {done.length > 0 && (
+        <>
+          <div className="sub-h">Recently decided</div>
+          {done.map(r => (
+            <div className="reqrow" key={r.id}>
+              <div>
+                <b>{fmt(r.amount)}</b> <span className="muted">({r.pct}%)</span>
+              </div>
+              <span className={'pill ' + r.status}>{r.status}</span>
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }

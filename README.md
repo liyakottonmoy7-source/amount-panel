@@ -9,6 +9,9 @@ Everything is a **single GET request** — no SDK, no POST, no websocket, no npm
 worker  --GET-->  <BASE>?action=add&amount=1800&worker=1&cid=abc
 panel   --GET-->  <BASE>?action=list&limit=800
 admin   --GET-->  <BASE>?action=clear&key=SECRET
+mod     --GET-->  <BASE>?action=request&pct=10
+panel   --GET-->  <BASE>?action=requests&limit=50
+admin   --GET-->  <BASE>?action=approve&id=3&key=SECRET     (or action=reject)
 health  --GET-->  <BASE>?action=ping
 ```
 
@@ -23,10 +26,13 @@ backed by a Google Sheet (free, no server, no card).
 - History table — amount + date/time + source worker, newest first, 20 s auto refresh
 - **Reset panel** (admin, one click, in the Summary card) — wipes every entry
 - **Delete one transaction** (admin) — the `×` at the end of a history row
-- **Calculator** — `Σ total` drops the current total into the display, then `+ − × ÷ %` shortcuts (`00`, `.`, `⌫`, `C`, `=`)
+- **Payout request → approval** — moderator types a percent, sees `total − pct%`, sends the request;
+  it stays **pending** until **admin approves** (then **approved**; admin can reject too)
+- **Calculator** — `Σ total` drops the current total into the display, then `+ − × ÷ %` shortcuts (`00`, `.`, `⌫`, `C`, `=`) — **hide / show** toggle in the card header
 - **Two roles, view vs control**
-  - `moderator`: read only — no setup card, no endpoint URL, no delete, no reset, no password card
-  - `admin`: everything above
+  - `moderator`: read only — no setup card, no endpoint URL, no delete, no reset, no password card; gets
+  the **Payout** box (percent → `total − pct%` → request) and sees his requests as pending/approved
+  - `admin`: everything above plus the **Approvals** card, per-row delete and reset
 - Endpoint setup card inside the panel: base URL + optional key, **Test add 10**, and the exact worker GET line
 - Tolerant reader: accepts `{entries:[]}`, `{feeds:[]}`, `{items:[]}` or a bare array, and maps
   `amount|field1|value`, `worker|field2`, `cid|field3`, `at|created_at|time|date`

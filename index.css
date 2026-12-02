@@ -326,3 +326,20 @@ td.amt {
 
 .rowdel{background:transparent;border:0;color:#ff6b6b;font-size:18px;line-height:1;padding:4px 8px;cursor:pointer;border-radius:6px}
 .rowdel:hover{background:rgba(255,107,107,.12)}
+
+.row.between{justify-content:space-between;align-items:center}
+.row.tight{gap:8px}
+.ghost.tiny{font-size:11px;padding:2px 8px;letter-spacing:.04em}
+.card-inner{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:10px 12px;margin:10px 0}
+.big{font-size:26px;font-weight:700;letter-spacing:.02em}
+.sub-h{margin:14px 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:#8b93a7}
+.reqrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.reqrow:last-child{border-bottom:0}
+.pill{font-size:10px;text-transform:uppercase;letter-spacing:.1em;padding:3px 8px;border-radius:999px;border:1px solid currentColor}
+.pill.pending{color:#f5c451}
+.pill.approved{color:#4ade80}
+.pill.rejected{color:#ff6b6b}
+.tiny-txt{font-size:11px}
+button.ok{background:#16351f;border:1px solid #2f6b3f;color:#7ef0a5}
+input[type=number]{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);color:inherit;border-radius:8px;padding:8px 10px;font-size:15px;outline:none}
+
