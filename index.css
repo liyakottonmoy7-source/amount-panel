@@ -323,3 +323,6 @@ td.amt {
     font-size: 19px;
   }
 }
+
+.rowdel{background:transparent;border:0;color:#ff6b6b;font-size:18px;line-height:1;padding:4px 8px;cursor:pointer;border-radius:6px}
+.rowdel:hover{background:rgba(255,107,107,.12)}

@@ -21,8 +21,12 @@ backed by a Google Sheet (free, no server, no card).
 
 - Total amount / entries / **today** / **this month**
 - History table — amount + date/time + source worker, newest first, 20 s auto refresh
+- **Reset panel** (admin, one click, in the Summary card) — wipes every entry
+- **Delete one transaction** (admin) — the `×` at the end of a history row
 - **Calculator** — `Σ total` drops the current total into the display, then `+ − × ÷ %` shortcuts (`00`, `.`, `⌫`, `C`, `=`)
-- **Two passwords** — `admin` (clear history, change moderator password, change own password) and `moderator` (read only)
+- **Two roles, view vs control**
+  - `moderator`: read only — no setup card, no endpoint URL, no delete, no reset, no password card
+  - `admin`: everything above
 - Endpoint setup card inside the panel: base URL + optional key, **Test add 10**, and the exact worker GET line
 - Tolerant reader: accepts `{entries:[]}`, `{feeds:[]}`, `{items:[]}` or a bare array, and maps
   `amount|field1|value`, `worker|field2`, `cid|field3`, `at|created_at|time|date`
@@ -105,4 +109,4 @@ Fire-and-forget: `.catch(() => {})` so a panel outage can never break the rechar
 
 Admin → *Passwords (admin)* card → change both. Hashes (SHA-256) live in the browser's `localStorage`.
 **This is UI-level auth** — a static app cannot keep secrets. The real gate is the `KEY` in the Apps Script endpoint,
-which the worker and the panel both send.
+which the worker and the panel both send (`ADMIN_KEY`, if set, is what `delete` / `clear` demand).

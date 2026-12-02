@@ -1,4 +1,4 @@
-﻿import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 
 /**
  * Amount Panel - AI Studio (client-side) build.
@@ -135,6 +135,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [status, setStatus] = useState('');
+  const [resetOpen, setResetOpen] = useState(false);
   const configured = cfg.base.trim().length > 0;
 
   const load = useCallback(async () => {
@@ -162,6 +163,18 @@ export default function App() {
     return () => clearInterval(t);
   }, [role, load]);
 
+  const delEntry = async (e: Entry) => {
+    if (!window.confirm('Delete ' + fmt(e.amount) + ' (' + new Date(e.at).toLocaleString() + ')?')) return;
+    try {
+      const r = await fetch(apiUrl(cfg, 'delete', {id: e.id}), {cache: 'no-store'});
+      const j = (await r.json()) as Record<string, any>;
+      if (!j || j.ok === false) throw new Error(String((j && j.error) || 'delete failed'));
+      await load();
+    } catch (err) {
+      setErr(err instanceof Error ? err.message : 'delete failed');
+    }
+  };
+
   const totals = useMemo(() => computeTotals(entries), [entries]);
 
   const logout = () => {
@@ -186,7 +199,7 @@ export default function App() {
         <div className="row tight">
           <span className={'badge' + (role === 'admin' ? ' admin' : '')}>{role}</span>
           <button className="ghost" onClick={() => load()} disabled={loading} title="refresh">
-            â†»
+            ↻
           </button>
           <button className="ghost danger" onClick={logout}>
             exit
@@ -209,7 +222,7 @@ export default function App() {
         <h2>
           <span>Summary</span>
           <span className="muted" style={{textTransform: 'none', letterSpacing: 0}}>
-            {loading ? 'loadingâ€¦' : status}
+            {loading ? 'loading…' : status}
           </span>
         </h2>
         <div className="grid">
@@ -230,6 +243,23 @@ export default function App() {
             <div className="v">{fmt(totals.month)}</div>
           </div>
         </div>
+        {role === 'admin' && (
+          <div className="row" style={{marginTop: 12}}>
+            <button className="danger" style={{width: '100%'}} onClick={() => setResetOpen(true)}>
+              Reset panel (clear all)
+            </button>
+          </div>
+        )}
+        {resetOpen && (
+          <PanelReset
+            cfg={cfg}
+            onDone={() => {
+              setResetOpen(false);
+              load();
+            }}
+            onCancel={() => setResetOpen(false)}
+          />
+        )}
         <div className="err">{err}</div>
       </div>
 
@@ -250,12 +280,13 @@ export default function App() {
                 <th>Time</th>
                 <th>Amount</th>
                 <th>Src</th>
+                {role === 'admin' && <th />}
               </tr>
             </thead>
             <tbody>
               {entries.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="muted">
+                  <td colSpan={role === 'admin' ? 5 : 4} className="muted">
                     no entries
                   </td>
                 </tr>
@@ -265,20 +296,27 @@ export default function App() {
                   <td className="muted">{entries.length - i}</td>
                   <td>{new Date(e.at).toLocaleString()}</td>
                   <td className="amt">{fmt(e.amount)}</td>
-                  <td className="muted">{e.worker ? `w${e.worker}` : e.cid ? e.cid.slice(0, 8) : 'â€”'}</td>
+                  <td className="muted">{e.worker ? `w${e.worker}` : e.cid ? e.cid.slice(0, 8) : '—'}</td>
+                  {role === 'admin' && (
+                    <td style={{textAlign: 'right', padding: 0}}>
+                      <button className="rowdel" title="delete this transaction" onClick={() => delEntry(e)}>
+                        ×
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {role === 'admin' && <ClearHistory cfg={cfg} onDone={load} />}
+
       </div>
 
-      <SetupCard cfg={cfg} onSave={setCfg} onReload={load} />
+      {role === 'admin' && <SetupCard cfg={cfg} onSave={setCfg} onReload={load} />}
 
       {role === 'admin' && <PasswordCard />}
 
-      <div className="foot">amount panel Â· ai studio build</div>
+      <div className="foot">amount panel · ai studio build</div>
     </div>
   );
 }
@@ -338,7 +376,7 @@ function Login({onLogin}: {onLogin: (r: Role) => void}) {
         />
         <div className="err">{err}</div>
         <button className="primary" style={{width: '100%', marginTop: 6}} onClick={submit} disabled={busy}>
-          {busy ? 'â€¦' : 'Enter'}
+          {busy ? '…' : 'Enter'}
         </button>
         <p className="muted" style={{margin: '12px 0 0'}}>
           admin: history clear + moderator password change. moderator: read only.
@@ -368,7 +406,7 @@ function Calculator({total}: {total: number}) {
     return b;
   };
 
-  const sym = (o: string) => ({'+': '+', '-': 'âˆ’', '*': 'Ã—', '/': 'Ã·'} as Record<string, string>)[o] || o;
+  const sym = (o: string) => ({'+': '+', '-': '−', '*': '×', '/': '÷'} as Record<string, string>)[o] || o;
 
   const press = (k: string) => {
     if (/^[0-9]$/.test(k) || k === '.' || k === '00') {
@@ -439,17 +477,17 @@ function Calculator({total}: {total: number}) {
 
   const keys: Array<{k: string; label: string; cls?: string; span?: number}> = [
     {k: 'clear', label: 'C', cls: 'fn'},
-    {k: 'total', label: 'Î£ total', cls: 'fn'},
-    {k: 'back', label: 'âŒ«', cls: 'fn'},
-    {k: 'op:/', label: 'Ã·', cls: 'op'},
+    {k: 'total', label: 'Σ total', cls: 'fn'},
+    {k: 'back', label: '⌫', cls: 'fn'},
+    {k: 'op:/', label: '÷', cls: 'op'},
     {k: '7', label: '7'},
     {k: '8', label: '8'},
     {k: '9', label: '9'},
-    {k: 'op:*', label: 'Ã—', cls: 'op'},
+    {k: 'op:*', label: '×', cls: 'op'},
     {k: '4', label: '4'},
     {k: '5', label: '5'},
     {k: '6', label: '6'},
-    {k: 'op:-', label: 'âˆ’', cls: 'op'},
+    {k: 'op:-', label: '−', cls: 'op'},
     {k: '1', label: '1'},
     {k: '2', label: '2'},
     {k: '3', label: '3'},
@@ -466,7 +504,7 @@ function Calculator({total}: {total: number}) {
       <h2>
         <span>Calculator</span>
         <span className="muted" style={{textTransform: 'none', letterSpacing: 0}}>
-          Î£ total shortcut
+          Σ total shortcut
         </span>
       </h2>
       <div className="calc-disp">{fmt(Number(disp) || 0)}</div>
@@ -536,7 +574,7 @@ function SetupCard({cfg, onSave, onReload}: {cfg: Cfg; onSave: (c: Cfg) => void;
           {open ? 'hide' : 'show'}
         </button>
       </h2>
-      {!open && <div className="muted">endpoint {cfg.base || 'â€” not set â€”'}</div>}
+      {!open && <div className="muted">endpoint {cfg.base || '— not set —'}</div>}
       {open && (
         <div>
           <div className="muted" style={{marginBottom: 8}}>
@@ -577,7 +615,7 @@ function SetupCard({cfg, onSave, onReload}: {cfg: Cfg; onSave: (c: Cfg) => void;
   );
 }
 
-function ClearHistory({cfg, onDone}: {cfg: Cfg; onDone: () => void}) {
+function PanelReset({cfg, onDone, onCancel}: {cfg: Cfg; onDone: () => void; onCancel: () => void}) {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -586,7 +624,6 @@ function ClearHistory({cfg, onDone}: {cfg: Cfg; onDone: () => void}) {
       setMsg('base URL lagbe (Setup card)');
       return;
     }
-    if (!window.confirm('Puro history clear korbe? Undo nei.')) return;
     setBusy(true);
     setMsg('');
     try {
@@ -604,7 +641,10 @@ function ClearHistory({cfg, onDone}: {cfg: Cfg; onDone: () => void}) {
   return (
     <div style={{marginTop: 12}}>
       <button className="danger" onClick={clear} disabled={busy} style={{width: '100%'}}>
-        {busy ? 'clearingâ€¦' : 'Clear history'}
+        {busy ? 'clearing…' : 'Yes, reset all'}
+      </button>
+      <button className="ghost" onClick={onCancel} disabled={busy} style={{width: '100%', marginTop: 8}}>
+        Cancel
       </button>
       <div className="err">{msg}</div>
     </div>

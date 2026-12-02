@@ -5,7 +5,8 @@
  *
  *   add    : <BASE>?action=add&amount=1800&worker=1&cid=abc      -> {ok:true,id:12}
  *   list   : <BASE>?action=list&limit=800                        -> {ok:true,entries:[{id,amount,worker,cid,at}]}
- *   clear  : <BASE>?action=clear&key=SECRET                      -> {ok:true,deleted:11}
+ *   delete : <BASE>?action=delete&id=12&key=SECRET               -> {ok:true,deleted:1}   (one transaction)
+ *   clear  : <BASE>?action=clear&key=SECRET                      -> {ok:true,deleted:11}  (whole panel reset)
  *   ping   : <BASE>?action=ping                                  -> {ok:true,entries:11,time:"..."}
  *
  * SETUP (2 minutes)
@@ -33,6 +34,7 @@ function doGet(e) {
   try {
     if (action === 'add') return json(add(p));
     if (action === 'list') return json({ ok: true, action: 'list', entries: list(p) });
+    if (action === 'delete') return json(del(p));
     if (action === 'clear') return json(clear(p));
     if (action === 'ping') return json({ ok: true, action: 'ping', entries: list({ limit: 2000 }).length, time: new Date().toISOString() });
     return json({ ok: false, error: 'unknown action: ' + action });
@@ -109,4 +111,26 @@ function clear(p) {
   const n = Math.max(sh.getLastRow() - 1, 0);
   if (n > 0) sh.getRange(2, 1, n, Math.max(sh.getLastColumn(), 4)).clearContent();
   return { ok: true, action: 'clear', deleted: n };
+}
+
+/** Delete one transaction. id is the row offset returned by list() (row = id + 1). */
+function del(p) {
+  assertKey(p, true);
+  const id = Number(p.id);
+  if (!isFinite(id) || id <= 0) throw new Error('bad id');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = sheet();
+    const row = id + 1;
+    if (row < 2 || row > sh.getLastRow()) throw new Error('no such row: ' + id);
+    if (p.amount !== undefined && Number(p.amount) !== Number(sh.getRange(row, 2).getValue())) {
+      throw new Error('row mismatch: id ' + id + ' is not amount ' + p.amount + ' (refresh koro)');
+    }
+    sh.deleteRow(row);
+    return { ok: true, action: 'delete', id: id, deleted: 1 };
+  } finally {
+    lock.releaseLock();
+  }
 }
